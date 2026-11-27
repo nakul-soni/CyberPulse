@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma, UUID_PATTERN } from '@/lib/db';
+import { addFlashcardsForIncident } from '@/lib/learning';
 import { isOwner, sameOrigin } from '@/lib/owner';
 
 export const dynamic = 'force-dynamic';
@@ -57,7 +58,8 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       create: { incidentId: params.id, ...data },
       update: data,
     });
-    return NextResponse.json({ data: { read: Boolean(log.readAt), bookmarked: log.bookmarked, note: log.note ?? '' } });
+    const cardsAdded = patch.read ? await addFlashcardsForIncident(params.id) : 0;
+    return NextResponse.json({ data: { read: Boolean(log.readAt), bookmarked: log.bookmarked, note: log.note ?? '', cardsAdded } });
   } catch (error: unknown) {
     console.error('❌ Saving reading log failed:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Could not save' }, { status: 500 });

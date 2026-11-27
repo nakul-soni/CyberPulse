@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ExploitedChip, SeverityBadge, cn } from './SeverityBadge';
 import { ReadingActions, type ReadingState } from './ReadingActions';
+import { StoryQuiz } from './learn/StoryQuiz';
 import { formatMoney, LOSS_LABEL } from '@/agents/risk-severity-agent';
 import { ATTACK_EXPLAINERS } from '@/knowledge/attack-types';
 import { cvssHeadline, decodeCvssVector } from '@/knowledge/cvss';
@@ -27,6 +28,7 @@ import { findTerm } from '@/knowledge/glossary';
 import { findActorBySlug } from '@/knowledge/threat-actors';
 import { hostOf, longDate, timeAgo } from '@/lib/format';
 import type { ReadingLevel } from '@/lib/owner';
+import type { QuizQuestion } from '@/lib/quiz';
 import { SEVERITY_STYLE } from '@/lib/severity';
 import type { FactorSource, IncidentDetail as IncidentDetailData, StoryAnalysis, VulnerabilityDto } from '@/lib/types';
 import { ANALYSIS_VERSION } from '@/lib/types';
@@ -222,7 +224,19 @@ function VulnerabilityCards({ vulns, level }: { vulns: VulnerabilityDto[]; level
   );
 }
 
-function LearnPanel({ incident, analysis, level }: { incident: IncidentDetailData; analysis: StoryAnalysis | null; level: ReadingLevel }) {
+function LearnPanel({
+  incident,
+  analysis,
+  level,
+  quiz,
+  isOwner,
+}: {
+  incident: IncidentDetailData;
+  analysis: StoryAnalysis | null;
+  level: ReadingLevel;
+  quiz: QuizQuestion[];
+  isOwner: boolean;
+}) {
   const explainer = analysis ? ATTACK_EXPLAINERS[analysis.incident_type] : null;
   const concepts = incident.concepts
     .map((c) => ({ link: c, term: findTerm(c.slug) }))
@@ -232,7 +246,7 @@ function LearnPanel({ incident, analysis, level }: { incident: IncidentDetailDat
   const beginner = level === 'beginner';
   const showExplainer = explainer && analysis?.incident_type !== 'other';
 
-  if (!showExplainer && concepts.length === 0 && !actor) return null;
+  if (!showExplainer && concepts.length === 0 && !actor && quiz.length === 0) return null;
 
   return (
     <Section id="learn" title="Learn from this story" icon={<GraduationCap className="h-5 w-5" />} aside={<SourceTag source="Explainer" />}>
@@ -365,6 +379,8 @@ function LearnPanel({ incident, analysis, level }: { incident: IncidentDetailDat
             <p className="mt-2 text-xs text-subtle">Mapped from the concepts above as a starting point for study — not a forensic finding.</p>
           </div>
         )}
+
+        <StoryQuiz incidentId={incident.id} questions={quiz} isOwner={isOwner} />
       </div>
     </Section>
   );
@@ -394,7 +410,19 @@ function KeyFacts({ analysis, url }: { analysis: StoryAnalysis; url: string }) {
   );
 }
 
-export function IncidentDetail({ incident, level, isOwner, reading }: { incident: IncidentDetailData; level: ReadingLevel; isOwner: boolean; reading: ReadingState }) {
+export function IncidentDetail({
+  incident,
+  level,
+  isOwner,
+  reading,
+  quiz,
+}: {
+  incident: IncidentDetailData;
+  level: ReadingLevel;
+  isOwner: boolean;
+  reading: ReadingState;
+  quiz: QuizQuestion[];
+}) {
   const analysis = incident.analysisVersion === ANALYSIS_VERSION && incident.analysis ? (incident.analysis as StoryAnalysis) : null;
   const sev = SEVERITY_STYLE[incident.severity ?? 'Unrated'];
   const kevCount = incident.vulnerabilities.filter((v) => v.kev).length;
@@ -460,7 +488,7 @@ export function IncidentDetail({ incident, level, isOwner, reading }: { incident
 
           {analysis && <KeyFacts analysis={analysis} url={incident.url} />}
 
-          <LearnPanel incident={incident} analysis={analysis} level={level} />
+          <LearnPanel incident={incident} analysis={analysis} level={level} quiz={quiz} isOwner={isOwner} />
 
           {incident.vulnerabilities.length > 0 && (
             <Section id="vulnerabilities" title={`Vulnerabilities mentioned (${incident.vulnerabilities.length})`} icon={<Bug className="h-5 w-5" />} aside={<SourceTag source="NVD" />}>

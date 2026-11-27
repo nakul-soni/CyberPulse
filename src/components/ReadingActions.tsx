@@ -38,9 +38,10 @@ export function ReadingActions({ incidentId, initial, isOwner }: { incidentId: s
         body: JSON.stringify(patch),
       });
       if (!res.ok) throw new Error(res.status === 401 ? 'Session expired. Sign in again.' : 'Could not save.');
-      const body = (await res.json()) as { data: ReadingState };
-      setState(body.data);
+      const body = (await res.json()) as { data: ReadingState & { cardsAdded?: number } };
+      setState({ read: body.data.read, bookmarked: body.data.bookmarked, note: body.data.note });
       if (patch.note !== undefined) setMessage('Note saved');
+      else if (body.data.cardsAdded) setMessage(`${body.data.cardsAdded} new concept${body.data.cardsAdded === 1 ? '' : 's'} added to your flashcards`);
     } catch (error: unknown) {
       setMessage(error instanceof Error ? error.message : 'Could not save.');
     } finally {

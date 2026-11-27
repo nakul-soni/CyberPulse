@@ -31,13 +31,15 @@ const SOURCE_KIND_LABEL: Record<SourceKind, string> = { news: 'News', research: 
 const NAV = [
   { href: '/#briefing', label: 'Briefing' },
   { href: '/#feed', label: 'Latest' },
+  { href: '/topics', label: 'Topics' },
   { href: '/glossary', label: 'Glossary' },
-  { href: '/methodology', label: 'How it works' },
+  { href: '/learn', label: 'Learn' },
+  { href: '/recap', label: 'Recap' },
 ];
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const owner = isOwner();
-  const nav = owner ? [...NAV, { href: '/me', label: 'My reading' }] : NAV;
+  const nav = NAV;
   return (
     <html lang="en" suppressHydrationWarning className={`${display.variable} ${sans.variable} ${mono.variable}`}>
       <head>
@@ -114,6 +116,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               <ul className="space-y-1.5 text-muted">
                 <li><Link className="link-underline" href="/methodology">How it works</Link></li>
                 <li><Link className="link-underline" href="/glossary">Glossary</Link></li>
+                <li><Link className="link-underline" href="/topics">Topics</Link></li>
                 <li><Link className="link-underline" href="/status">Pipeline health</Link></li>
                 <li><a className="link-underline" href="https://github.com/nakul-soni/CyberPulse" target="_blank" rel="noopener noreferrer">Source code</a></li>
               </ul>

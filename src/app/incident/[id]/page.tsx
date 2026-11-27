@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { IncidentDetail } from '@/components/IncidentDetail';
 import { getIncidentDetail, prisma } from '@/lib/db';
 import { isOwner, readingLevel } from '@/lib/owner';
+import { generateStoryQuiz } from '@/lib/quiz';
+import { ANALYSIS_VERSION, type StoryAnalysis } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,8 +22,15 @@ export default async function IncidentPage({ params }: { params: { id: string } 
   if (!incident) notFound();
   const owner = isOwner();
   const log = owner ? await prisma.readingLog.findUnique({ where: { incidentId: incident.id } }) : null;
+  const quiz = generateStoryQuiz({
+    incidentId: incident.id,
+    analysis: incident.analysisVersion === ANALYSIS_VERSION ? (incident.analysis as StoryAnalysis) : null,
+    conceptSlugs: incident.concepts.map((c) => c.slug),
+    vulnerabilities: incident.vulnerabilities,
+  });
   return (
     <IncidentDetail
+      quiz={quiz}
       incident={incident}
       level={readingLevel()}
       isOwner={owner}

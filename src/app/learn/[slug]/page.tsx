@@ -2,11 +2,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, ExternalLink, Lightbulb } from 'lucide-react';
+import { AddFlashcardButton } from '@/components/learn/AddFlashcardButton';
 import { SeverityBadge } from '@/components/SeverityBadge';
 import { CATEGORY_LABELS, findTerm, GLOSSARY } from '@/knowledge/glossary';
 import { parseSeverity, prisma } from '@/lib/db';
 import { timeAgo } from '@/lib/format';
-import { readingLevel } from '@/lib/owner';
+import { isOwner, readingLevel } from '@/lib/owner';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,8 @@ export default async function ConceptPage({ params }: { params: { slug: string }
   const term = findTerm(params.slug);
   if (!term) notFound();
   const level = readingLevel();
+  const owner = isOwner();
+  const inDeck = owner ? Boolean(await prisma.flashcard.findUnique({ where: { conceptSlug: term.slug }, select: { conceptSlug: true } })) : false;
 
   const stories = await prisma.incidentConcept
     .findMany({
@@ -45,6 +48,9 @@ export default async function ConceptPage({ params }: { params: { slug: string }
       </p>
       <h1 className="mt-2 font-display text-5xl font-extrabold leading-tight tracking-tight">{term.term}</h1>
       <p className="mt-4 text-xl leading-relaxed text-fg text-pretty">{term.short}</p>
+      <div className="mt-4">
+        <AddFlashcardButton slug={term.slug} isOwner={owner} inDeck={inDeck} />
+      </div>
 
       {term.analogy && (
         <p className="mt-6 flex gap-3 rounded-2xl bg-accent/10 p-4 text-[15px]">

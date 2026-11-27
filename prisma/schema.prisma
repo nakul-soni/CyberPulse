@@ -42,6 +42,7 @@ model Incident {
   vulnerabilities  IncidentVulnerability[]
   concepts         IncidentConcept[]
   readingLog       ReadingLog?
+  quizAttempts     QuizAttempt[]
 
   @@index([publishedAt(sort: Desc)], map: "idx_incidents_published_at")
   @@index([severity], map: "idx_incidents_severity")
@@ -130,4 +131,32 @@ model ReadingLog {
   @@index([bookmarked], map: "idx_reading_log_bookmarked")
   @@index([readAt], map: "idx_reading_log_read_at")
   @@map("reading_log")
+}
+
+model Flashcard {
+  conceptSlug    String    @id @map("concept_slug")
+  ease           Float     @default(2.5)
+  intervalDays   Int       @default(0) @map("interval_days")
+  repetitions    Int       @default(0)
+  lapses         Int       @default(0)
+  dueAt          DateTime  @default(now()) @map("due_at") @db.Timestamptz(6)
+  lastReviewedAt DateTime? @map("last_reviewed_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([dueAt], map: "idx_flashcards_due_at")
+  @@map("flashcards")
+}
+
+model QuizAttempt {
+  id          String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  questionKey String    @map("question_key")
+  incidentId  String?   @map("incident_id") @db.Uuid
+  conceptSlug String?   @map("concept_slug")
+  correct     Boolean
+  answeredAt  DateTime  @default(now()) @map("answered_at") @db.Timestamptz(6)
+  incident    Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@index([answeredAt], map: "idx_quiz_attempts_answered_at")
+  @@index([conceptSlug], map: "idx_quiz_attempts_concept")
+  @@map("quiz_attempts")
 }
