@@ -1,111 +1,63 @@
-/**
- * Deduplication Agent
- * 
- * Responsibilities:
- * - Generate content hashes for incidents
- * - Detect duplicate incidents across sources
- * - Use fuzzy matching for similar incidents
- */
+import { createHash } from 'crypto';
+import { prisma } from '../lib/db';
+import type { RSSFeedItem } from './news-ingestion-agent';
 
-import CryptoJS from 'crypto-js';
-import { incidentExistsByHash, incidentExistsByUrl } from '../lib/db';
-
-export interface DeduplicationResult {
-  isDuplicate: boolean;
-  reason?: 'url' | 'content_hash' | 'similar';
-  existingUrl?: string;
-}
+const TRACKING_PARAMS = /^(utm_[a-z]+|ref|ref_src|source|fbclid|gclid|mc_cid|mc_eid|guccounter)$/i;
 
 export class DeduplicationAgent {
-  /**
-   * Generate a content hash from title and description
-   * This helps identify duplicate incidents even if URLs differ
-   */
+  normalizeUrl(raw: string): string {
+    try {
+      const url = new URL(raw.trim());
+      url.hash = '';
+      for (const key of Array.from(url.searchParams.keys())) {
+        if (TRACKING_PARAMS.test(key)) url.searchParams.delete(key);
+      }
+      if (url.pathname.length > 1 && url.pathname.endsWith('/')) url.pathname = url.pathname.slice(0, -1);
+      return url.toString();
+    } catch {
+      return raw.trim();
+    }
+  }
+
   generateContentHash(title: string, description?: string): string {
     const content = `${title.toLowerCase().trim()}\n${(description || '').toLowerCase().trim()}`;
-    return CryptoJS.SHA256(content).toString();
+    return createHash('sha256').update(content).digest('hex');
   }
 
-  /**
-   * Normalize URL for comparison
-   */
-  normalizeUrl(url: string): string {
-    try {
-      const urlObj = new URL(url);
-      // Remove common tracking parameters
-      const paramsToRemove = ['utm_source', 'utm_medium', 'utm_campaign', 'ref', 'source'];
-      paramsToRemove.forEach(param => urlObj.searchParams.delete(param));
-      return urlObj.toString().toLowerCase();
-    } catch {
-      return url.toLowerCase();
-    }
-  }
+  async filterNew(items: RSSFeedItem[]): Promise<{ fresh: Array<RSSFeedItem & { contentHash: string }>; duplicates: number }> {
+    const prepared = items.map((item) => ({
+      ...item,
+      url: this.normalizeUrl(item.url),
+      contentHash: this.generateContentHash(item.title, item.description),
+    }));
 
-  /**
-   * Check if an incident is a duplicate
-   */
-  async checkDuplicate(
-    url: string,
-    title: string,
-    description?: string
-  ): Promise<DeduplicationResult> {
-    // Check by URL (exact match)
-    const normalizedUrl = this.normalizeUrl(url);
-    const existsByUrl = await incidentExistsByUrl(normalizedUrl);
-    
-    if (existsByUrl) {
-      return {
-        isDuplicate: true,
-        reason: 'url',
-        existingUrl: normalizedUrl,
-      };
-    }
+    const existing = prepared.length
+      ? await prisma.incident.findMany({
+          where: {
+            OR: [
+              { url: { in: prepared.map((p) => p.url) } },
+              { contentHash: { in: prepared.map((p) => p.contentHash) } },
+            ],
+          },
+          select: { url: true, contentHash: true },
+        })
+      : [];
 
-    // Check by content hash (similar content, different URL)
-    const contentHash = this.generateContentHash(title, description);
-    const existsByHash = await incidentExistsByHash(contentHash);
-    
-    if (existsByHash) {
-      return {
-        isDuplicate: true,
-        reason: 'content_hash',
-      };
+    const seenUrls = new Set(existing.map((e) => e.url));
+    const seenHashes = new Set(existing.map((e) => e.contentHash).filter((h): h is string => Boolean(h)));
+    const fresh: Array<RSSFeedItem & { contentHash: string }> = [];
+    let duplicates = 0;
+
+    for (const item of prepared) {
+      if (seenUrls.has(item.url) || seenHashes.has(item.contentHash)) {
+        duplicates++;
+        continue;
+      }
+      seenUrls.add(item.url);
+      seenHashes.add(item.contentHash);
+      fresh.push(item);
     }
 
-    return {
-      isDuplicate: false,
-    };
-  }
-
-  /**
-   * Batch check duplicates
-   */
-  async checkDuplicates(
-    items: Array<{ url: string; title: string; description?: string }>
-  ): Promise<Map<number, DeduplicationResult>> {
-    const results = new Map<number, DeduplicationResult>();
-    
-    // Check all items in parallel
-    const checks = items.map((item, index) =>
-      this.checkDuplicate(item.url, item.title, item.description)
-        .then(result => ({
-          index,
-          result,
-          success: true,
-        }))
-        .catch(() => ({
-          index,
-          result: { isDuplicate: false } as DeduplicationResult,
-          success: false,
-        }))
-    );
-    
-    const settled = await Promise.all(checks);
-    
-    for (const check of settled) {
-      results.set(check.index, check.result);
-    }
-    
-    return results;
+    return { fresh, duplicates };
   }
 }

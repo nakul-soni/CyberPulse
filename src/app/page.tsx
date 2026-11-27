@@ -1,37 +1,70 @@
-import { DashboardClient } from '@/components/DashboardClient';
-import { getIncidents } from '@/lib/db';
 import { AlertTriangle } from 'lucide-react';
+import { Feed, type FeedFilters, type FeedRange } from '@/components/home/Feed';
+import { AttackMix, ExploitedNow, SourceCoverage, VerifyPromo } from '@/components/home/Rail';
+import { ThreatHero } from '@/components/home/ThreatHero';
+import { TopStories } from '@/components/home/TopStories';
+import { getBriefingSafe } from '@/lib/briefing';
+import { getIncidents, parseSeverity } from '@/lib/db';
+import type { IncidentListItem } from '@/lib/types';
 
-export const revalidate = 0;
+export const dynamic = 'force-dynamic';
 
-export default async function DashboardPage() {
-  let incidents: any[] = [];
-  let error: Error | null = null;
+type SearchParams = Record<string, string | string[] | undefined>;
 
-  try {
-    const result = await getIncidents({ page: 1, limit: 200, todayOnly: true });
-    incidents = result.incidents;
-  } catch (err: any) {
-    error = err;
-  }
+const first = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] ?? '' : value ?? '');
 
-  if (error) {
-    return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div className="bg-[var(--severity-high)]/10 border border-[var(--severity-high)]/30 p-6 rounded-xl">
-          <div className="flex items-start gap-4">
-            <div className="w-10 h-10 bg-[var(--severity-high)]/20 rounded-lg flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-5 h-5 text-[var(--severity-high)]" />
-            </div>
-            <div>
-              <p className="font-semibold text-[var(--severity-high)] mb-1">Error loading incidents</p>
-              <p className="text-sm text-[var(--text-secondary)]">{error.message}</p>
-            </div>
-          </div>
+function readFilters(searchParams: SearchParams): FeedFilters {
+  const query = first(searchParams.q).trim().slice(0, 200);
+  const rawRange = first(searchParams.range);
+  const range: FeedRange = rawRange === '24h' || rawRange === '7d' || rawRange === '30d' || rawRange === 'all' ? rawRange : query ? 'all' : '7d';
+  return {
+    query,
+    range,
+    severity: parseSeverity(first(searchParams.severity)) ?? '',
+    type: first(searchParams.type).slice(0, 60),
+    exploited: first(searchParams.exploited) === '1',
+  };
+}
+
+export default async function HomePage({ searchParams }: { searchParams: SearchParams }) {
+  const filters = readFilters(searchParams);
+  const [{ briefing, ok }, feed] = await Promise.all([
+    getBriefingSafe(),
+    getIncidents({
+      page: 1,
+      limit: 20,
+      range: filters.range,
+      search: filters.query || undefined,
+      severity: filters.severity || undefined,
+      attackType: filters.type || undefined,
+      exploitedOnly: filters.exploited,
+    }).catch((error: unknown) => {
+      console.error('❌ Feed query failed:', error instanceof Error ? error.message : error);
+      return { incidents: [] as IncidentListItem[], total: 0 };
+    }),
+  ]);
+
+  return (
+    <main>
+      {!ok && (
+        <div className="mx-auto mt-6 max-w-page px-4 sm:px-6">
+          <p className="flex items-center gap-3 rounded-xl border border-sev-high/40 bg-sev-high/10 px-4 py-3 text-sm text-fg">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-sev-high" aria-hidden="true" />
+            Live data is temporarily unavailable. Showing what we can; please refresh in a minute.
+          </p>
         </div>
+      )}
+      <ThreatHero briefing={briefing} />
+      <TopStories stories={briefing.topStories} />
+      <div className="mx-auto mt-14 grid max-w-page gap-10 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <Feed initial={feed.incidents} initialTotal={feed.total} initialFilters={filters} />
+        <aside className="space-y-5 lg:pt-[4.75rem]" aria-label="Threat context">
+          <ExploitedNow items={briefing.exploited} />
+          <AttackMix mix={briefing.attackMix} />
+          <SourceCoverage sources={briefing.sources} />
+          <VerifyPromo />
+        </aside>
       </div>
-    );
-  }
-
-  return <DashboardClient initialIncidents={incidents} />;
+    </main>
+  );
 }

@@ -1,38 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { IngestionPipeline } from '@/lib/ingestion-pipeline';
+import { isAuthorized } from '@/lib/auth';
+import { ingestFeeds } from '@/lib/pipeline';
 
+export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get('authorization');
-  const cronSecret = process.env.CRON_SECRET;
-  
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+async function handle(request: NextRequest): Promise<NextResponse> {
+  if (!isAuthorized(request)) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
-
   try {
-    const pipeline = new IngestionPipeline();
-    const stats = await pipeline.run();
-
-    return NextResponse.json({
-      success: true,
-      stats: {
-        itemsFetched: stats.itemsFetched,
-        itemsNew: stats.itemsNew,
-        itemsDuplicate: stats.itemsDuplicate,
-        itemsFailed: stats.itemsFailed,
-      },
-      message: 'Ingestion completed successfully',
-    });
-  } catch (error: any) {
-    console.error('Ingestion error:', error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: error.message || 'Ingestion failed',
-      },
-      { status: 500 }
-    );
+    const stats = await ingestFeeds('api');
+    return NextResponse.json({ success: true, stats });
+  } catch (error: unknown) {
+    console.error('❌ Ingestion via API failed:', error instanceof Error ? error.message : error);
+    return NextResponse.json({ success: false, error: 'Ingestion failed' }, { status: 500 });
   }
 }
+
+export const GET = handle;
+export const POST = handle;

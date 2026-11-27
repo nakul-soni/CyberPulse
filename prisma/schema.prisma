@@ -1,0 +1,133 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Incident {
+  id               String                  @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  title            String
+  description      String?
+  content          String?
+  url              String                  @unique
+  source           String
+  publishedAt      DateTime                @map("published_at") @db.Timestamptz(6)
+  ingestedAt       DateTime?               @default(now()) @map("ingested_at") @db.Timestamptz(6)
+  status           String?                 @default("pending") @db.VarChar(20)
+  severity         String?                 @db.VarChar(10)
+  attackType       String?                 @map("attack_type") @db.VarChar(200)
+  riskScore        Int?                    @map("risk_score")
+  summary          String?
+  analysis         Json?
+  analysisVersion  Int?                    @map("analysis_version")
+  analysisAttempts Int                     @default(0) @map("analysis_attempts")
+  analysisError    String?                 @map("analysis_error")
+  analyzedAt       DateTime?               @map("analyzed_at") @db.Timestamptz(6)
+  severityFactors  Json?                   @map("severity_factors")
+  scoredAt         DateTime?               @map("scored_at") @db.Timestamptz(6)
+  fullText         String?                 @map("full_text")
+  textStatus       String                  @default("pending") @map("text_status") @db.VarChar(20)
+  textFetchedAt    DateTime?               @map("text_fetched_at") @db.Timestamptz(6)
+  cvesScannedAt    DateTime?               @map("cves_scanned_at") @db.Timestamptz(6)
+  region           String?                 @db.VarChar(100)
+  tags             String[]
+  contentHash      String?                 @unique @map("content_hash") @db.VarChar(64)
+  lastViewedAt     DateTime?               @map("last_viewed_at") @db.Timestamptz(6)
+  createdAt        DateTime?               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime?               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  vulnerabilities  IncidentVulnerability[]
+  concepts         IncidentConcept[]
+  readingLog       ReadingLog?
+
+  @@index([publishedAt(sort: Desc)], map: "idx_incidents_published_at")
+  @@index([severity], map: "idx_incidents_severity")
+  @@index([attackType], map: "idx_incidents_attack_type")
+  @@index([status], map: "idx_incidents_status")
+  @@index([textStatus], map: "idx_incidents_text_status")
+  @@index([analysisVersion], map: "idx_incidents_analysis_version")
+  @@map("incidents")
+}
+
+model Vulnerability {
+  cveId             String                  @id @map("cve_id")
+  description       String?
+  cvssScore         Float?                  @map("cvss_score")
+  cvssSeverity      String?                 @map("cvss_severity")
+  cvssVector        String?                 @map("cvss_vector")
+  cvssVersion       String?                 @map("cvss_version")
+  cvssSource        String?                 @map("cvss_source")
+  cweIds            String[]                @map("cwe_ids")
+  nvdStatus         String?                 @map("nvd_status")
+  nvdPublishedAt    DateTime?               @map("nvd_published_at") @db.Timestamptz(6)
+  nvdFetchedAt      DateTime?               @map("nvd_fetched_at") @db.Timestamptz(6)
+  kev               Boolean                 @default(false)
+  kevDateAdded      DateTime?               @map("kev_date_added") @db.Date
+  kevDueDate        DateTime?               @map("kev_due_date") @db.Date
+  kevRansomwareUse  String?                 @map("kev_ransomware_use")
+  kevVendor         String?                 @map("kev_vendor")
+  kevProduct        String?                 @map("kev_product")
+  kevName           String?                 @map("kev_name")
+  kevRequiredAction String?                 @map("kev_required_action")
+  kevCheckedAt      DateTime?               @map("kev_checked_at") @db.Timestamptz(6)
+  epss              Float?
+  epssPercentile    Float?                  @map("epss_percentile")
+  epssFetchedAt     DateTime?               @map("epss_fetched_at") @db.Timestamptz(6)
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  incidents         IncidentVulnerability[]
+
+  @@map("vulnerabilities")
+}
+
+model IncidentVulnerability {
+  incidentId    String        @map("incident_id") @db.Uuid
+  cveId         String        @map("cve_id")
+  incident      Incident      @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  vulnerability Vulnerability @relation(fields: [cveId], references: [cveId], onDelete: Cascade)
+
+  @@id([incidentId, cveId])
+  @@index([cveId], map: "idx_incident_vulnerabilities_cve")
+  @@map("incident_vulnerabilities")
+}
+
+model IngestionLog {
+  id             String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  startedAt      DateTime? @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+  sourceName     String?   @map("source_name")
+  itemsFetched   Int?      @default(0) @map("items_fetched")
+  itemsNew       Int?      @default(0) @map("items_new")
+  itemsDuplicate Int?      @default(0) @map("items_duplicate")
+  itemsFailed    Int?      @default(0) @map("items_failed")
+  status         String?   @default("running") @db.VarChar(20)
+  errorMessage   String?   @map("error_message")
+
+  @@map("ingestion_logs")
+}
+
+model IncidentConcept {
+  incidentId  String   @map("incident_id") @db.Uuid
+  conceptSlug String   @map("concept_slug")
+  evidence    String?
+  incident    Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@id([incidentId, conceptSlug])
+  @@index([conceptSlug], map: "idx_incident_concepts_slug")
+  @@map("incident_concepts")
+}
+
+model ReadingLog {
+  incidentId String    @id @map("incident_id") @db.Uuid
+  readAt     DateTime? @map("read_at") @db.Timestamptz(6)
+  bookmarked Boolean   @default(false)
+  note       String?
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  incident   Incident  @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([bookmarked], map: "idx_reading_log_bookmarked")
+  @@index([readAt], map: "idx_reading_log_read_at")
+  @@map("reading_log")
+}

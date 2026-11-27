@@ -1,32 +1,53 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { SEVERITY_STYLE } from '@/lib/severity';
+import type { Severity } from '@/lib/types';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function SeverityBadge({ severity }: { severity?: 'Low' | 'Medium' | 'High' }) {
-  const colors = {
-    High: 'bg-red-500/10 text-red-400 border-red-500/20 shadow-[0_0_15px_rgba(239,68,68,0.1)]',
-    Medium: 'bg-amber-500/10 text-amber-400 border-amber-500/20 shadow-[0_0_15px_rgba(245,158,11,0.1)]',
-    Low: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-[0_0_15px_rgba(34,197,94,0.1)]',
-  };
-
-  const dots = {
-    High: 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]',
-    Medium: 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.6)]',
-    Low: 'bg-emerald-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]',
-  };
-
-  const current = severity || 'Low';
-
+export function SeverityBadge({
+  severity,
+  score,
+  size = 'sm',
+  className,
+}: {
+  severity: Severity | null;
+  score?: number | null;
+  size?: 'sm' | 'md';
+  className?: string;
+}) {
+  const key = severity ?? 'Unrated';
+  const style = SEVERITY_STYLE[key];
   return (
-    <span className={cn(
-      "inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[10px] font-mono font-bold uppercase tracking-widest border",
-      colors[current]
-    )}>
-      <span className={cn("w-1.5 h-1.5 rounded-full animate-pulse", dots[current])} />
-      {current}
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 rounded-full border font-semibold text-fg',
+        size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-3 py-1 text-xs',
+        style.soft,
+        className
+      )}
+      title={severity ? `${severity} severity${score != null ? ` · risk score ${score}/100` : ''}` : 'Unrated: not enough verified evidence to rate'}
+    >
+      <span className={cn('h-2 w-2 rounded-full', style.dot, key === 'Critical' && 'animate-pulse')} aria-hidden="true" />
+      {key}
+      {severity && score != null && <span className="tabular font-mono font-normal text-subtle">{score}</span>}
+    </span>
+  );
+}
+
+export function ExploitedChip({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sev-critical px-2 py-0.5 text-[11px] font-semibold text-white dark:text-black"
+      title="At least one CVE in this story is in CISA's Known Exploited Vulnerabilities catalog"
+    >
+      <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden="true">
+        <path d="M6 1 11 10H1z" fill="currentColor" />
+      </svg>
+      Exploited in the wild
     </span>
   );
 }

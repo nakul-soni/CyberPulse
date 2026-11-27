@@ -3,36 +3,44 @@
   "version": "1.0.0",
   "description": "AI-powered cyber threat intelligence web application",
   "private": true,
-    "scripts": {
-      "dev": "next dev",
-      "build": "next build",
-      "build:worker": "tsc --project tsconfig.worker.json",
-      "start": "tsx scripts/migrate.ts && tsx scripts/worker.ts",
-      "lint": "next lint",
-      "db:migrate": "tsx scripts/migrate.ts",
-      "db:fix-columns": "node scripts/run-migration.js",
-      "ingest": "tsx scripts/ingest.ts",
-      "worker": "tsx scripts/worker.ts",
-      "worker:prod": "tsx scripts/migrate.ts && node scripts/worker.js",
-      "reanalyze": "tsx scripts/reanalyze-all.js"
-    },
-
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "prisma migrate deploy && tsx scripts/worker.ts",
+    "start:web": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:studio": "prisma studio",
+    "pipeline": "tsx scripts/run-pipeline.ts",
+    "ingest": "tsx scripts/run-pipeline.ts --steps=ingest",
+    "worker": "tsx scripts/worker.ts",
+    "reanalyze": "tsx scripts/reanalyze.ts",
+    "test": "tsx --test tests/*.test.ts"
+  },
   "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "clsx": "^2.1.0",
-    "crypto-js": "^4.2.0",
     "dotenv": "^16.4.5",
-    "framer-motion": "^12.26.2",
+    "linkedom": "^0.18.15",
     "lucide-react": "^0.344.0",
     "next": "^14.2.0",
     "node-cron": "^3.0.3",
     "pg": "^8.17.2",
+    "prisma": "7.10.1",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
+    "robots-parser": "^3.0.1",
     "rss-parser": "^3.13.0",
-    "tailwind-merge": "^2.6.0"
+    "tailwind-merge": "^2.6.0",
+    "tsx": "^4.7.0"
   },
   "devDependencies": {
-    "@types/crypto-js": "^4.2.1",
     "@types/node": "^20.11.0",
     "@types/node-cron": "^3.0.11",
     "@types/pg": "^8.16.0",
@@ -44,7 +52,6 @@
     "eslint-config-next": "^14.2.0",
     "postcss": "^8.4.35",
     "tailwindcss": "^3.4.1",
-    "tsx": "^4.7.0",
     "typescript": "^5.3.3"
   }
 }

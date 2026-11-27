@@ -39,3 +39,10 @@ next-env.d.ts
 *.swp
 *.swo
 .env*.local
+
+# Prisma generated client
+/src/generated/
+
+# Private product docs
+/docs/PRD.md
+/docs/LEARNING_DESIGN.md
