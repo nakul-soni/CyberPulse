@@ -37,14 +37,19 @@ model Incident {
   tags             String[]
   contentHash      String?                 @unique @map("content_hash") @db.VarChar(64)
   lastViewedAt     DateTime?               @map("last_viewed_at") @db.Timestamptz(6)
+  clusterId        String?                 @map("cluster_id") @db.Uuid
+  clusterPrimary   Boolean                 @default(true) @map("cluster_primary")
   createdAt        DateTime?               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime?               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   vulnerabilities  IncidentVulnerability[]
   concepts         IncidentConcept[]
   readingLog       ReadingLog?
   quizAttempts     QuizAttempt[]
+  breaches         IncidentBreach[]
 
   @@index([publishedAt(sort: Desc)], map: "idx_incidents_published_at")
+  @@index([clusterId], map: "idx_incidents_cluster_id")
+  @@index([clusterPrimary, publishedAt(sort: Desc)], map: "idx_incidents_cluster_primary")
   @@index([severity], map: "idx_incidents_severity")
   @@index([attackType], map: "idx_incidents_attack_type")
   @@index([status], map: "idx_incidents_status")
@@ -77,6 +82,19 @@ model Vulnerability {
   epss              Float?
   epssPercentile    Float?                  @map("epss_percentile")
   epssFetchedAt     DateTime?               @map("epss_fetched_at") @db.Timestamptz(6)
+  recordState         String?               @map("record_state")
+  recordDescription   String?               @map("record_description")
+  recordCvssScore     Float?                @map("record_cvss_score")
+  recordCvssSeverity  String?               @map("record_cvss_severity")
+  recordCvssVector    String?               @map("record_cvss_vector")
+  recordCvssVersion   String?               @map("record_cvss_version")
+  recordCvssSource    String?               @map("record_cvss_source")
+  recordCweIds        String[]              @default([]) @map("record_cwe_ids")
+  recordFetchedAt     DateTime?             @map("record_fetched_at") @db.Timestamptz(6)
+  ssvcExploitation    String?               @map("ssvc_exploitation")
+  ssvcAutomatable     String?               @map("ssvc_automatable")
+  ssvcTechnicalImpact String?               @map("ssvc_technical_impact")
+  ssvcAssessedAt      DateTime?             @map("ssvc_assessed_at") @db.Timestamptz(6)
   createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
   incidents         IncidentVulnerability[]
 
@@ -159,4 +177,64 @@ model QuizAttempt {
   @@index([answeredAt], map: "idx_quiz_attempts_answered_at")
   @@index([conceptSlug], map: "idx_quiz_attempts_concept")
   @@map("quiz_attempts")
+}
+
+model Breach {
+  name         String           @id
+  title        String
+  domain       String?
+  breachDate   DateTime?        @map("breach_date") @db.Date
+  addedAt      DateTime         @map("added_at") @db.Timestamptz(6)
+  modifiedAt   DateTime?        @map("modified_at") @db.Timestamptz(6)
+  pwnCount     BigInt           @map("pwn_count")
+  description  String?
+  dataClasses  String[]         @default([]) @map("data_classes")
+  isVerified   Boolean          @map("is_verified")
+  isFabricated Boolean          @map("is_fabricated")
+  isSensitive  Boolean          @map("is_sensitive")
+  isRetired    Boolean          @map("is_retired")
+  isSpamList   Boolean          @map("is_spam_list")
+  isMalware    Boolean          @map("is_malware")
+  isStealerLog Boolean          @map("is_stealer_log")
+  syncedAt     DateTime         @map("synced_at") @db.Timestamptz(6)
+  incidents    IncidentBreach[]
+
+  @@index([addedAt(sort: Desc)], map: "idx_breaches_added_at")
+  @@map("breaches")
+}
+
+model IncidentBreach {
+  incidentId String   @map("incident_id") @db.Uuid
+  breachName String   @map("breach_name")
+  matchedOn  String   @map("matched_on")
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  breach     Breach   @relation(fields: [breachName], references: [name], onDelete: Cascade)
+
+  @@id([incidentId, breachName])
+  @@index([breachName], map: "idx_incident_breaches_breach")
+  @@map("incident_breaches")
+}
+
+model RansomwareVictim {
+  id           String    @id
+  victim       String
+  groupName    String    @map("group_name")
+  country      String?
+  sector       String?
+  website      String?
+  discoveredAt DateTime  @map("discovered_at") @db.Timestamptz(6)
+  publishedAt  DateTime? @map("published_at") @db.Timestamptz(6)
+
+  @@index([discoveredAt(sort: Desc)], map: "idx_ransomware_victims_discovered")
+  @@index([groupName], map: "idx_ransomware_victims_group")
+  @@map("ransomware_victims")
+}
+
+model SyncState {
+  key      String   @id
+  syncedAt DateTime @map("synced_at") @db.Timestamptz(6)
+  status   String
+  detail   String?
+
+  @@map("sync_state")
 }
