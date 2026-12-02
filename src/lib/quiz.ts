@@ -123,6 +123,27 @@ function cvssQuestion(input: QuizInput): QuizQuestion | null {
   };
 }
 
+const AUTOMATABLE_ANSWERS = {
+  yes: 'Attackers can script the attack and hit many targets quickly',
+  no: 'Each attack takes manual effort, so mass exploitation is harder',
+};
+
+function ssvcQuestion(input: QuizInput): QuizQuestion | null {
+  const vuln = input.vulnerabilities.find((v) => v.ssvcAutomatable);
+  if (!vuln || !vuln.ssvcAutomatable) return null;
+  const correct = AUTOMATABLE_ANSWERS[vuln.ssvcAutomatable];
+  const opposite = AUTOMATABLE_ANSWERS[vuln.ssvcAutomatable === 'yes' ? 'no' : 'yes'];
+  return multipleChoice(
+    `ssvc:${vuln.cveId}`,
+    `CISA’s SSVC assessment marks ${vuln.cveId} as “Automatable: ${vuln.ssvcAutomatable}”. What does that mean?`,
+    correct,
+    [opposite, 'Vendors will patch it automatically for every user', 'It can only be exploited with physical access to the device'],
+    'In SSVC, “Automatable” asks whether an attacker can reliably script the first steps of an attack (find targets, exploit, take control) across many systems. “Yes” makes mass exploitation realistic, so patching becomes more urgent.',
+    'ssvc',
+    input.incidentId
+  );
+}
+
 function typeQuestion(input: QuizInput, analysis: StoryAnalysis): QuizQuestion | null {
   if (analysis.incident_type === 'other') return null;
   const correct = INCIDENT_TYPE_LABELS[analysis.incident_type];
@@ -148,6 +169,7 @@ export function generateStoryQuiz(input: QuizInput, limit = 3): QuizQuestion[] {
   if (input.analysis) candidates.push(exploitationQuestion(input, input.analysis));
   candidates.push(kevQuestion(input) ?? cvssQuestion(input));
   if (input.analysis) candidates.push(typeQuestion(input, input.analysis));
+  candidates.push(ssvcQuestion(input));
   const second = terms.find((t) => t !== preferred);
   if (second) candidates.push(conceptQuestion(second, input.incidentId));
   return candidates.filter((q): q is QuizQuestion => q !== null).slice(0, limit);

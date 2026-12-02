@@ -117,6 +117,17 @@ export const GLOSSARY: GlossaryTerm[] = [
     related: ['cve', 'cvss', 'epss', 'patch'],
   },
   {
+    slug: 'ssvc',
+    term: 'SSVC',
+    category: 'intel',
+    level: 'intermediate',
+    match: /\bSSVC\b|Stakeholder-Specific Vulnerability Categorization/i,
+    short: 'A decision tree CISA uses to rate a vulnerability by real-world facts: is it exploited, can attacks be automated, and how much control does it give?',
+    detail: 'SSVC (Stakeholder-Specific Vulnerability Categorization) asks plain questions instead of producing one number. CISA publishes its answers in the official CVE record: Exploitation (none, public proof-of-concept, or active), Automatable (can an attacker script it against many targets?) and Technical Impact (partial or total control). Teams combine these with how important the affected system is to decide: track, attend or act now.',
+    analogy: 'A triage nurse asking "is it bleeding, is it spreading, is it life-threatening?" instead of giving every patient a single score.',
+    related: ['cvss', 'kev', 'epss', 'cve'],
+  },
+  {
     slug: 'epss',
     term: 'EPSS',
     category: 'intel',

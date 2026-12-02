@@ -1,14 +1,18 @@
 import { parseHTML } from 'linkedom';
 import { ArticleExtractionAgent, cleanText } from '../agents/article-extraction-agent';
+import { BreachIntelAgent } from '../agents/breach-intel-agent';
 import { ConceptTaggerAgent } from '../agents/concept-tagger-agent';
 import { DeduplicationAgent } from '../agents/deduplication-agent';
 import { NewsIngestionAgent, RSS_SOURCES } from '../agents/news-ingestion-agent';
+import { RansomwareIntelAgent } from '../agents/ransomware-intel-agent';
 import { RiskSeverityAgent } from '../agents/risk-severity-agent';
 import { StoryAnalysisAgent } from '../agents/story-analysis-agent';
 import { extractCveIds, VulnerabilityIntelAgent } from '../agents/vulnerability-intel-agent';
 import { Prisma } from '../generated/prisma/client';
 import { prisma, toVulnerabilityDto, withAdvisoryLock } from './db';
 import { mapLimit, sleep } from './http';
+import { groupStories } from './story-grouping';
+import { recordSync, syncDue } from './sync-state';
 import type { StoryAnalysis } from './types';
 import { ANALYSIS_VERSION, INCIDENT_TYPE_LABELS } from './types';
 
@@ -22,6 +26,7 @@ const CONFIG = {
   articleHostDelayMs: env('ARTICLE_HOST_DELAY_MS', 2000),
   analysisBatchLimit: env('ANALYSIS_BATCH_LIMIT', 5000),
   nvdMaxPerRun: env('NVD_MAX_PER_RUN', process.env.NVD_API_KEY ? 200 : 30),
+  cveRecordMaxPerRun: env('CVE_RECORD_MAX_PER_RUN', 400),
   rescoreDays: env('RESCORE_DAYS', 30),
   ingestMaxAgeDays: env('INGEST_MAX_AGE_DAYS', 30),
   backfillDays: env('BACKFILL_DAYS', 14),
@@ -178,6 +183,8 @@ export async function enrichVulnerabilities(): Promise<void> {
   const intel = new VulnerabilityIntelAgent();
   const nvd = await intel.refreshNvd(CONFIG.nvdMaxPerRun);
   console.log(`✅ NVD: ${nvd.fetched} updated, ${nvd.notFound} not found, ${nvd.failed} failed`);
+  const records = await intel.refreshCveRecords(CONFIG.cveRecordMaxPerRun);
+  console.log(`✅ CVE.org records: ${records.fetched} updated (${records.withSsvc} with CISA SSVC), ${records.notFound} not found, ${records.failed} failed`);
   try {
     const kev = await intel.syncKev();
     console.log(`✅ CISA KEV: ${kev.matched} of our CVEs are in the ${kev.catalogSize}-entry catalog`);
@@ -319,8 +326,73 @@ export async function queueReanalysis(days?: number): Promise<number> {
   return result.count;
 }
 
-export type PipelineStep = 'ingest' | 'text' | 'cves' | 'enrich' | 'analyze' | 'score';
-export const PIPELINE_STEPS: PipelineStep[] = ['ingest', 'text', 'cves', 'enrich', 'analyze', 'score'];
+async function runSync(key: string, minHours: number, task: () => Promise<string>): Promise<void> {
+  if (!(await syncDue(key, minHours))) return;
+  try {
+    const detail = await task();
+    await recordSync(key, 'ok', detail);
+    console.log(`✅ ${key}: ${detail}`);
+  } catch (error: unknown) {
+    await recordSync(key, 'failed', errorMessage(error)).catch(() => undefined);
+    console.warn(`⚠️ ${key} sync failed: ${errorMessage(error)}`);
+  }
+}
+
+export async function syncExternalIntel(): Promise<void> {
+  const breaches = new BreachIntelAgent();
+  await runSync('hibp-breaches', 20, async () => `${(await breaches.syncCatalog()).breaches} breaches in the catalog`);
+  try {
+    const { linked } = await breaches.linkRecentStories();
+    console.log(`✅ HIBP: ${linked} story–breach links`);
+  } catch (error: unknown) {
+    console.warn(`⚠️ HIBP story linking failed: ${errorMessage(error)}`);
+  }
+  await runSync('ransomware-live', 6, async () => {
+    const result = await new RansomwareIntelAgent().syncVictims();
+    return `${result.downloaded} leak-site posts read, ${result.stored} new stored, ${result.pruned} pruned`;
+  });
+}
+
+export async function groupRecentStories(days = CONFIG.rescoreDays): Promise<{ groups: number; grouped: number }> {
+  const rows = await prisma.incident.findMany({
+    where: { publishedAt: { gte: new Date(Date.now() - days * DAY) } },
+    select: {
+      id: true,
+      title: true,
+      source: true,
+      publishedAt: true,
+      riskScore: true,
+      textStatus: true,
+      analysis: true,
+      vulnerabilities: { select: { cveId: true } },
+    },
+  });
+  const groups = groupStories(
+    rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      source: r.source,
+      publishedAt: r.publishedAt,
+      riskScore: r.riskScore,
+      fullText: r.textStatus === 'full',
+      cveIds: r.vulnerabilities.map((v) => v.cveId),
+      actorSlug: (r.analysis as { threat_actor?: { slug?: string | null } | null } | null)?.threat_actor?.slug ?? null,
+    }))
+  );
+  await prisma.$transaction([
+    prisma.incident.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { clusterId: null, clusterPrimary: true } }),
+    ...groups.flatMap((g) => [
+      prisma.incident.updateMany({ where: { id: { in: g.memberIds } }, data: { clusterId: g.primaryId, clusterPrimary: false } }),
+      prisma.incident.update({ where: { id: g.primaryId }, data: { clusterPrimary: true } }),
+    ]),
+  ]);
+  const grouped = groups.reduce((sum, g) => sum + g.memberIds.length, 0);
+  console.log(`✅ Story grouping: ${groups.length} events covered by ${grouped} articles`);
+  return { groups: groups.length, grouped };
+}
+
+export type PipelineStep = 'ingest' | 'text' | 'cves' | 'enrich' | 'analyze' | 'score' | 'intel' | 'group';
+export const PIPELINE_STEPS: PipelineStep[] = ['ingest', 'text', 'cves', 'enrich', 'analyze', 'score', 'intel', 'group'];
 
 export async function runPipeline(steps: PipelineStep[] = PIPELINE_STEPS, options: { backfill?: boolean } = {}): Promise<boolean> {
   const wanted = new Set(steps);
@@ -333,6 +405,8 @@ export async function runPipeline(steps: PipelineStep[] = PIPELINE_STEPS, option
     if (wanted.has('enrich')) await enrichVulnerabilities();
     if (wanted.has('analyze')) await analyzePending();
     if (wanted.has('score')) console.log(`✅ Severity: rescored ${await scoreIncidents()} incidents`);
+    if (wanted.has('intel')) await syncExternalIntel();
+    if (wanted.has('group')) await groupRecentStories();
     console.log(`🏁 Pipeline finished in ${Math.round((Date.now() - started) / 1000)}s`);
   });
   if (!acquired) console.log('ℹ️ Another pipeline run holds the lock; skipping this run');

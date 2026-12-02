@@ -44,7 +44,7 @@ export class RiskSeverityAgent {
     if (worst && worst.cvssScore !== null) {
       add(
         `${worst.cveId} has CVSS ${worst.cvssScore.toFixed(1)}${worst.cvssSeverity ? ` (${worst.cvssSeverity.toLowerCase()})` : ''}`,
-        'NVD',
+        worst.cvssFrom === 'cve_record' ? 'CVE record' : 'NVD',
         Math.round(worst.cvssScore * 10)
       );
     }
@@ -59,6 +59,24 @@ export class RiskSeverityAgent {
         add(`${critical.cveId} is critical (CVSS ${critical.cvssScore?.toFixed(1)}) and exploited in the wild`, 'CISA KEV', 99);
       } else {
         add(`${kev[0].cveId} is confirmed exploited in the wild`, 'CISA KEV', 85);
+      }
+    }
+
+    if (kev.length === 0) {
+      const active = vulns.filter((v) => v.ssvcExploitation === 'active');
+      const poc = vulns.find((v) => v.ssvcExploitation === 'poc');
+      if (active.length > 0) {
+        const total = active.find((v) => v.ssvcTechnicalImpact === 'total');
+        const pick = total ?? active[0];
+        add(
+          total
+            ? `CISA assesses ${pick.cveId} as actively exploited, giving attackers full control`
+            : `CISA assesses ${pick.cveId} as actively exploited`,
+          'CISA SSVC',
+          total ? 90 : 85
+        );
+      } else if (poc) {
+        add(`CISA notes public proof-of-concept exploit code for ${poc.cveId}`, 'CISA SSVC', 55);
       }
     }
 

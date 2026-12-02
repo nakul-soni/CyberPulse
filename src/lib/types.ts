@@ -91,7 +91,7 @@ export interface ConceptLink {
   evidence: string | null;
 }
 
-export type FactorSource = 'NVD' | 'CISA KEV' | 'FIRST EPSS' | 'Article';
+export type FactorSource = 'NVD' | 'CVE record' | 'CISA KEV' | 'CISA SSVC' | 'FIRST EPSS' | 'Article';
 
 export interface SeverityFactor {
   label: string;
@@ -113,6 +113,7 @@ export interface VulnerabilityDto {
   cvssVector: string | null;
   cvssVersion: string | null;
   cvssSource: string | null;
+  cvssFrom: 'nvd' | 'cve_record' | null;
   cweIds: string[];
   nvdStatus: string | null;
   nvdPublishedAt: string | null;
@@ -126,6 +127,11 @@ export interface VulnerabilityDto {
   kevRequiredAction: string | null;
   epss: number | null;
   epssPercentile: number | null;
+  recordState: string | null;
+  ssvcExploitation: 'none' | 'poc' | 'active' | null;
+  ssvcAutomatable: 'yes' | 'no' | null;
+  ssvcTechnicalImpact: 'partial' | 'total' | null;
+  ssvcAssessedAt: string | null;
 }
 
 export interface IncidentListItem {
@@ -143,6 +149,43 @@ export interface IncidentListItem {
   exploitedCves: string[];
   topFactor: string | null;
   excerpt: string | null;
+  alsoReportedBy: string[];
+}
+
+export interface CoverageItem {
+  id: string;
+  title: string;
+  source: string;
+  url: string;
+  publishedAt: string;
+}
+
+export interface BreachDto {
+  name: string;
+  title: string;
+  domain: string | null;
+  breachDate: string | null;
+  addedDate: string;
+  pwnCount: number;
+  description: string | null;
+  dataClasses: string[];
+  isVerified: boolean;
+  isSensitive: boolean;
+  matchedOn: string;
+}
+
+export interface LeakSiteClaim {
+  victim: string;
+  group: string;
+  actorSlug: string | null;
+  country: string | null;
+  sector: string | null;
+  discoveredAt: string;
+}
+
+export interface LeakSiteContext {
+  claims: LeakSiteClaim[];
+  actorActivity: { label: string; groups: string[]; last30d: number; last7d: number } | null;
 }
 
 export interface IncidentDetail extends IncidentListItem {
@@ -153,4 +196,7 @@ export interface IncidentDetail extends IncidentListItem {
   textStatus: TextStatus;
   vulnerabilities: VulnerabilityDto[];
   concepts: ConceptLink[];
+  coverage: CoverageItem[];
+  breaches: BreachDto[];
+  leakSite: LeakSiteContext;
 }

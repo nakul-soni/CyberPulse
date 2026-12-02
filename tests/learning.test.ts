@@ -53,6 +53,7 @@ const vuln = (overrides: Partial<VulnerabilityDto>): VulnerabilityDto => ({
   cvssVector: null,
   cvssVersion: '3.1',
   cvssSource: 'NVD',
+  cvssFrom: null,
   cweIds: [],
   nvdStatus: null,
   nvdPublishedAt: null,
@@ -66,6 +67,11 @@ const vuln = (overrides: Partial<VulnerabilityDto>): VulnerabilityDto => ({
   kevRequiredAction: null,
   epss: null,
   epssPercentile: null,
+  recordState: null,
+  ssvcExploitation: null,
+  ssvcAutomatable: null,
+  ssvcTechnicalImpact: null,
+  ssvcAssessedAt: null,
   ...overrides,
 });
 

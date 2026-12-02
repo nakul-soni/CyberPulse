@@ -2,11 +2,16 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Client, PoolConfig } from 'pg';
 import { Prisma, PrismaClient } from '../generated/prisma/client';
 import type { Vulnerability } from '../generated/prisma/client';
+import { actorForGroup, groupLabel, victimMentionedIn } from './leak-site';
 import type {
+  BreachDto,
+  CoverageItem,
   IncidentDetail,
   IncidentListItem,
   IncidentStatus,
+  LeakSiteContext,
   Severity,
+  StoryAnalysis,
   SeverityFactor,
   TextStatus,
   VulnerabilityDto,
@@ -72,16 +77,22 @@ export function parseSeverity(value: string | null | undefined): Severity | unde
 
 const dateOnly = (d: Date | null): string | null => (d ? d.toISOString().slice(0, 10) : null);
 
+const oneOf = <T extends string>(value: string | null, allowed: readonly T[]): T | null =>
+  value && (allowed as readonly string[]).includes(value) ? (value as T) : null;
+
 export function toVulnerabilityDto(v: Vulnerability): VulnerabilityDto {
+  const nvdScored = v.cvssScore !== null;
+  const nvdCwes = v.cweIds.filter((id) => /^CWE-\d+$/.test(id));
   return {
     cveId: v.cveId,
-    description: v.description,
-    cvssScore: v.cvssScore,
-    cvssSeverity: v.cvssSeverity,
-    cvssVector: v.cvssVector,
-    cvssVersion: v.cvssVersion,
-    cvssSource: v.cvssSource,
-    cweIds: v.cweIds,
+    description: v.description ?? v.recordDescription,
+    cvssScore: nvdScored ? v.cvssScore : v.recordCvssScore,
+    cvssSeverity: nvdScored ? v.cvssSeverity : v.recordCvssSeverity,
+    cvssVector: nvdScored ? v.cvssVector : v.recordCvssVector,
+    cvssVersion: nvdScored ? v.cvssVersion : v.recordCvssVersion,
+    cvssSource: nvdScored ? v.cvssSource : v.recordCvssSource,
+    cvssFrom: nvdScored ? 'nvd' : v.recordCvssScore !== null ? 'cve_record' : null,
+    cweIds: nvdCwes.length ? nvdCwes : v.recordCweIds ?? [],
     nvdStatus: v.nvdStatus,
     nvdPublishedAt: dateOnly(v.nvdPublishedAt),
     kev: v.kev,
@@ -94,6 +105,11 @@ export function toVulnerabilityDto(v: Vulnerability): VulnerabilityDto {
     kevRequiredAction: v.kevRequiredAction,
     epss: v.epss,
     epssPercentile: v.epssPercentile,
+    recordState: v.recordState,
+    ssvcExploitation: oneOf(v.ssvcExploitation, ['none', 'poc', 'active'] as const),
+    ssvcAutomatable: oneOf(v.ssvcAutomatable, ['yes', 'no'] as const),
+    ssvcTechnicalImpact: oneOf(v.ssvcTechnicalImpact, ['partial', 'total'] as const),
+    ssvcAssessedAt: dateOnly(v.ssvcAssessedAt),
   };
 }
 
@@ -110,6 +126,7 @@ const listSelect = {
   summary: true,
   description: true,
   severityFactors: true,
+  clusterId: true,
   _count: { select: { vulnerabilities: true } },
   vulnerabilities: {
     where: { vulnerability: { kev: true } },
@@ -134,7 +151,7 @@ function topFactorLabel(value: Prisma.JsonValue | null): string | null {
   return first && typeof first.label === 'string' ? first.label : null;
 }
 
-function toListItem(row: ListRow): IncidentListItem {
+function toListItem(row: ListRow, alsoReportedBy: string[] = []): IncidentListItem {
   return {
     id: row.id,
     title: row.title,
@@ -150,7 +167,27 @@ function toListItem(row: ListRow): IncidentListItem {
     exploitedCves: row.vulnerabilities.map((v) => v.cveId),
     topFactor: topFactorLabel(row.severityFactors),
     excerpt: clip(row.description, 320),
+    alsoReportedBy,
   };
+}
+
+async function otherOutlets(rows: ListRow[]): Promise<Map<string, string[]>> {
+  const clusters = Array.from(new Set(rows.map((r) => r.clusterId).filter((id): id is string => Boolean(id))));
+  if (clusters.length === 0) return new Map();
+  const members = await prisma.incident.findMany({
+    where: { clusterId: { in: clusters } },
+    select: { id: true, clusterId: true, source: true },
+    orderBy: { publishedAt: 'asc' },
+  });
+  const byCluster = new Map<string, Array<{ id: string; source: string }>>();
+  for (const m of members) if (m.clusterId) byCluster.set(m.clusterId, [...(byCluster.get(m.clusterId) ?? []), m]);
+  const out = new Map<string, string[]>();
+  for (const row of rows) {
+    if (!row.clusterId) continue;
+    const others = (byCluster.get(row.clusterId) ?? []).filter((m) => m.id !== row.id && m.source !== row.source).map((m) => m.source);
+    out.set(row.id, Array.from(new Set(others)));
+  }
+  return out;
 }
 
 export const RANGE_HOURS = { '24h': 24, '7d': 24 * 7, '30d': 24 * 30 } as const;
@@ -168,6 +205,7 @@ export interface IncidentQuery {
   search?: string;
   range?: RangeKey;
   exploitedOnly?: boolean;
+  collapseGroups?: boolean;
 }
 
 export async function getIncidents(options: IncidentQuery): Promise<{ incidents: IncidentListItem[]; total: number }> {
@@ -193,6 +231,7 @@ export async function getIncidents(options: IncidentQuery): Promise<{ incidents:
     and.push({ publishedAt: { gte: new Date(Date.now() - RANGE_HOURS[options.range] * 3600 * 1000) } });
   }
   if (options.exploitedOnly) and.push({ vulnerabilities: { some: { vulnerability: { kev: true } } } });
+  if (options.collapseGroups ?? !options.search) and.push({ clusterPrimary: true });
 
   const where: Prisma.IncidentWhereInput = and.length ? { AND: and } : {};
   const [total, rows] = await prisma.$transaction([
@@ -205,7 +244,8 @@ export async function getIncidents(options: IncidentQuery): Promise<{ incidents:
       take: limit,
     }),
   ]);
-  return { incidents: rows.map(toListItem), total };
+  const outlets = await otherOutlets(rows);
+  return { incidents: rows.map((row) => toListItem(row, outlets.get(row.id) ?? [])), total };
 }
 
 export async function getIncidentDetail(id: string): Promise<IncidentDetail | null> {
@@ -222,17 +262,41 @@ export async function getIncidentDetail(id: string): Promise<IncidentDetail | nu
     },
   });
   if (!row) return null;
-  const [links, concepts] = await Promise.all([
+  const analysis = row.analysisVersion !== null && row.analysis ? (row.analysis as unknown as StoryAnalysis) : null;
+  const [links, concepts, coverageRows, breachLinks, leakSite] = await Promise.all([
     prisma.incidentVulnerability.findMany({ where: { incidentId: id }, select: { vulnerability: true } }),
     prisma.incidentConcept.findMany({ where: { incidentId: id }, select: { conceptSlug: true, evidence: true } }),
+    row.clusterId
+      ? prisma.incident.findMany({
+          where: { clusterId: row.clusterId, id: { not: id } },
+          orderBy: { publishedAt: 'asc' },
+          select: { id: true, title: true, source: true, url: true, publishedAt: true },
+        })
+      : Promise.resolve([]),
+    prisma.incidentBreach.findMany({ where: { incidentId: id }, include: { breach: true } }),
+    getLeakSiteContext(row.title, row.publishedAt, analysis).catch((): LeakSiteContext => ({ claims: [], actorActivity: null })),
   ]);
+  const coverage: CoverageItem[] = coverageRows.map((c) => ({ ...c, publishedAt: c.publishedAt.toISOString() }));
+  const breaches: BreachDto[] = breachLinks.map(({ breach: b, matchedOn }) => ({
+    name: b.name,
+    title: b.title,
+    domain: b.domain,
+    breachDate: dateOnly(b.breachDate),
+    addedDate: b.addedAt.toISOString().slice(0, 10),
+    pwnCount: Number(b.pwnCount),
+    description: b.description,
+    dataClasses: b.dataClasses,
+    isVerified: b.isVerified,
+    isSensitive: b.isSensitive,
+    matchedOn,
+  }));
 
   const vulnerabilities = links
     .map((link) => toVulnerabilityDto(link.vulnerability))
     .sort((a, b) => Number(b.kev) - Number(a.kev) || (b.cvssScore ?? -1) - (a.cvssScore ?? -1) || a.cveId.localeCompare(b.cveId));
 
   return {
-    ...toListItem(row),
+    ...toListItem(row, Array.from(new Set(coverage.map((c) => c.source).filter((source) => source !== row.source)))),
     description: row.description,
     analysis: row.analysis,
     analysisVersion: row.analysisVersion,
@@ -240,5 +304,117 @@ export async function getIncidentDetail(id: string): Promise<IncidentDetail | nu
     textStatus: row.textStatus as TextStatus,
     vulnerabilities,
     concepts: concepts.map((c) => ({ slug: c.conceptSlug, evidence: c.evidence })),
+    coverage,
+    breaches,
+    leakSite,
   };
+}
+
+const LEAK_SITE_TYPES = new Set(['ransomware', 'data_breach']);
+const DAY_MS = 24 * 3600 * 1000;
+
+export async function getLeakSiteContext(title: string, publishedAt: Date, analysis: StoryAnalysis | null): Promise<LeakSiteContext> {
+  const actorSlug = analysis?.threat_actor?.slug ?? null;
+  const relevant = analysis && (LEAK_SITE_TYPES.has(analysis.incident_type) || analysis.ransomware_attack !== null);
+  const now = Date.now();
+
+  const [candidates, groupCounts] = await Promise.all([
+    relevant
+      ? prisma.ransomwareVictim.findMany({
+          where: { discoveredAt: { gte: new Date(publishedAt.getTime() - 45 * DAY_MS), lte: new Date(publishedAt.getTime() + 30 * DAY_MS) } },
+          select: { victim: true, groupName: true, country: true, sector: true, discoveredAt: true },
+        })
+      : Promise.resolve([]),
+    actorSlug
+      ? prisma.ransomwareVictim.groupBy({ by: ['groupName'], where: { discoveredAt: { gte: new Date(now - 30 * DAY_MS) } }, _count: { _all: true } })
+      : Promise.resolve([]),
+  ]);
+
+  const claims = candidates
+    .filter((c) => victimMentionedIn(c.victim, title))
+    .slice(0, 5)
+    .map((c) => ({
+      victim: c.victim,
+      group: groupLabel(c.groupName),
+      actorSlug: actorForGroup(c.groupName)?.slug ?? null,
+      country: c.country,
+      sector: c.sector,
+      discoveredAt: c.discoveredAt.toISOString(),
+    }));
+
+  let actorActivity: LeakSiteContext['actorActivity'] = null;
+  const groups = groupCounts.filter((g) => actorForGroup(g.groupName)?.slug === actorSlug).map((g) => g.groupName);
+  if (actorSlug && groups.length > 0) {
+    const last30d = groupCounts.filter((g) => groups.includes(g.groupName)).reduce((sum, g) => sum + g._count._all, 0);
+    const last7d = await prisma.ransomwareVictim.count({ where: { groupName: { in: groups }, discoveredAt: { gte: new Date(now - 7 * DAY_MS) } } });
+    actorActivity = { label: groupLabel(groups[0]), groups, last30d, last7d };
+  }
+  return { claims, actorActivity };
+}
+
+export interface LeakSiteStats {
+  total7d: number;
+  total30d: number;
+  topGroups: Array<{ group: string; label: string; actorSlug: string | null; count: number }>;
+  topSectors: Array<{ sector: string; count: number }>;
+  topCountries: Array<{ country: string; count: number }>;
+  latest: Array<{ victim: string; group: string; actorSlug: string | null; country: string | null; sector: string | null; discoveredAt: string }>;
+  syncedAt: string | null;
+}
+
+export async function getLeakSiteStats(days = 7, groupLimit = 8): Promise<LeakSiteStats> {
+  const since = new Date(Date.now() - days * DAY_MS);
+  const [total7d, total30d, groups, sectors, countries, latest, sync] = await Promise.all([
+    prisma.ransomwareVictim.count({ where: { discoveredAt: { gte: new Date(Date.now() - 7 * DAY_MS) } } }),
+    prisma.ransomwareVictim.count({ where: { discoveredAt: { gte: new Date(Date.now() - 30 * DAY_MS) } } }),
+    prisma.ransomwareVictim.groupBy({ by: ['groupName'], where: { discoveredAt: { gte: since } }, _count: { _all: true } }),
+    prisma.ransomwareVictim.groupBy({ by: ['sector'], where: { discoveredAt: { gte: since }, sector: { not: null } }, _count: { _all: true } }),
+    prisma.ransomwareVictim.groupBy({ by: ['country'], where: { discoveredAt: { gte: since }, country: { not: null } }, _count: { _all: true } }),
+    prisma.ransomwareVictim.findMany({ where: { discoveredAt: { gte: since } }, orderBy: { discoveredAt: 'desc' }, take: 8 }),
+    prisma.syncState.findUnique({ where: { key: 'ransomware-live' } }),
+  ]);
+  const merged = new Map<string, { group: string; label: string; actorSlug: string | null; count: number }>();
+  for (const g of groups) {
+    const actor = actorForGroup(g.groupName);
+    const key = actor?.slug ?? g.groupName.toLowerCase();
+    const current = merged.get(key) ?? { group: g.groupName, label: groupLabel(g.groupName), actorSlug: actor?.slug ?? null, count: 0 };
+    current.count += g._count._all;
+    merged.set(key, current);
+  }
+  return {
+    total7d,
+    total30d,
+    topGroups: Array.from(merged.values()).sort((a, b) => b.count - a.count).slice(0, groupLimit),
+    topSectors: sectors.map((s) => ({ sector: s.sector ?? '', count: s._count._all })).sort((a, b) => b.count - a.count).slice(0, 6),
+    topCountries: countries.map((c) => ({ country: c.country ?? '', count: c._count._all })).sort((a, b) => b.count - a.count).slice(0, 6),
+    latest: latest.map((v) => ({
+      victim: v.victim,
+      group: groupLabel(v.groupName),
+      actorSlug: actorForGroup(v.groupName)?.slug ?? null,
+      country: v.country,
+      sector: v.sector,
+      discoveredAt: v.discoveredAt.toISOString(),
+    })),
+    syncedAt: sync?.status === 'ok' ? sync.syncedAt.toISOString() : null,
+  };
+}
+
+export async function getRecentHibpBreaches(days: number, take = 6): Promise<Array<Omit<BreachDto, 'matchedOn'>>> {
+  const rows = await prisma.breach.findMany({
+    where: { addedAt: { gte: new Date(Date.now() - days * DAY_MS) }, isFabricated: false, isSpamList: false },
+    orderBy: { addedAt: 'desc' },
+    take,
+  });
+  return rows.map((b) => ({
+    name: b.name,
+    title: b.title,
+    domain: b.domain,
+    breachDate: dateOnly(b.breachDate),
+    addedDate: b.addedAt.toISOString().slice(0, 10),
+    pwnCount: Number(b.pwnCount),
+    description: b.description,
+    dataClasses: b.dataClasses,
+    isVerified: b.isVerified,
+    isSensitive: b.isSensitive,
+  }));
 }
