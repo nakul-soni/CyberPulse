@@ -7,7 +7,7 @@ CyberPulse is a personal cyber security learning tool. It aggregates incidents f
 - **Styling**: Tailwind CSS, Framer Motion
 - **Database**: PostgreSQL via Prisma ORM 7 (`@prisma/adapter-pg`), schema in `prisma/schema.prisma`
 - **AI**: None. All analysis is deterministic and rule-based.
-- **Data sources**: RSS feeds, NVD, CISA KEV, FIRST EPSS
+- **Data sources**: RSS feeds, NVD, CVE.org records (CISA SSVC), CISA KEV, FIRST EPSS, Have I Been Pwned breach list, ransomware.live open dataset
 - **Automation**: node-cron worker, GitHub Actions, Docker Compose
 - **Utilities**: rss-parser, @mozilla/readability, linkedom, tsx, lucide-react
 
@@ -20,9 +20,12 @@ CyberPulse is a personal cyber security learning tool. It aggregates incidents f
   - `Story Analysis Agent`: Extractive summary + rule-based facts, each with its source sentence.
   - `Concept Tagger Agent`: Links stories to glossary concepts with the sentence that mentions them.
   - `Risk Severity Agent`: Deterministic severity from the strongest verified signal.
+  - `Breach Intel Agent`: Syncs the HIBP breach list and links breach-type stories by name or domain in the headline plus the breach dates.
+  - `Ransomware Intel Agent`: Syncs leak-site claims from ransomware.live (at most every 6 hours, last 180 days kept).
+- **Story grouping** (`src/lib/story-grouping.ts`): groups one event reported by several outlets (headline similarity, dates, CVE IDs; never within one outlet). Lists show one primary story per group.
 - **Pipeline**: `src/lib/pipeline.ts`, run by `scripts/run-pipeline.ts` (GitHub Actions) or `scripts/worker.ts` (cron), guarded by a Postgres advisory lock.
 - **Knowledge base** (`src/knowledge/`): glossary, attack-type explainers, threat actors, CVSS and CWE decoders. General lessons are labelled as explainers, never as incident facts.
-- **Accuracy rule**: never display an incident-specific claim that is not backed by an official source or the article sentence it came from. No AI.
+- **Accuracy rule**: never display an incident-specific claim that is not backed by an official source or the article sentence it came from. No AI. Leak-site claims are always labelled as criminals' claims; matches to external records always say how they were made.
 
 ## User Preferences
 - No comments in code unless explicitly requested.

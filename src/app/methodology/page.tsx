@@ -19,7 +19,12 @@ const STEPS = [
   {
     icon: Database,
     title: 'Look up official data',
-    body: 'CVE IDs in each story are checked against NVD for CVSS scores, the CISA Known Exploited Vulnerabilities catalog for confirmed real-world attacks, and FIRST EPSS for the chance of exploitation in the next 30 days.',
+    body: 'CVE IDs in each story are checked against NVD for CVSS scores, the official CVE.org record for the vendor\u2019s own score and CISA\u2019s SSVC assessment (exploited? automatable? how much control?), the CISA Known Exploited Vulnerabilities catalog for confirmed real-world attacks, and FIRST EPSS for the chance of exploitation in the next 30 days.',
+  },
+  {
+    icon: ShieldAlert,
+    title: 'Add breach and ransomware trackers',
+    body: 'Data-breach stories are matched to Have I Been Pwned\u2019s verified breach records (account counts and data types). Ransomware leak-site claims come from ransomware.live and are always labelled as the criminals\u2019 own claims. The same event reported by several outlets is grouped, so you see it once with every source listed.',
   },
   {
     icon: FileSearch,
@@ -43,11 +48,13 @@ const SIGNALS: Array<{ signal: string; source: string; points: string }> = [
   { signal: 'Article reports disruption to hospitals, utilities or other essential services', source: 'Article sentence', points: '92' },
   { signal: 'Active exploitation reported for a CVSS 9+ vulnerability', source: 'Article sentence + NVD', points: '92' },
   { signal: 'CVE confirmed exploited in the wild', source: 'CISA KEV', points: '85' },
-  { signal: 'CVSS base score', source: 'NVD', points: 'score × 10' },
+  { signal: 'CISA assesses the CVE as actively exploited (giving total control / otherwise), when it isn\u2019t in KEV yet', source: 'CISA SSVC', points: '90 / 85' },
+  { signal: 'CVSS base score (the vendor\u2019s score from the CVE record until NVD scores it)', source: 'NVD or CVE.org', points: 'score × 10' },
   { signal: 'Article reports active exploitation', source: 'Article sentence', points: '80' },
   { signal: '10M+ / 1M+ / 100K+ people or records affected', source: 'Article sentence', points: '88 / 78 / 65' },
   { signal: '$100M+ / $10M+ / $1M+ stolen, lost or demanded in ransom (fines count at most 50)', source: 'Article sentence', points: '90 / 80 / 70' },
   { signal: 'Exploit chance ≥ 50% / ≥ 10% in 30 days', source: 'FIRST EPSS', points: '75 / 55' },
+  { signal: 'CISA notes public proof-of-concept exploit code', source: 'CISA SSVC', points: '55' },
   { signal: 'Sensitive data exposed (credentials, financial, health, government ID)', source: 'Article sentence', points: '72' },
   { signal: 'Ransomware attack reported', source: 'Article sentence', points: '70' },
   { signal: 'Patch released, no exploitation reported', source: 'Article sentence', points: '30' },
@@ -147,6 +154,8 @@ export default function MethodologyPage() {
           <li className="flex gap-3"><ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-subtle" aria-hidden="true" />A sentence shows what the article said, not that the article is right. Every fact links back to the original so you can judge.</li>
           <li className="flex gap-3"><ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-subtle" aria-hidden="true" />Some publishers block automated reading. For those stories we only see a short excerpt, so fewer facts can be confirmed. The page tells you when this happens.</li>
           <li className="flex gap-3"><ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-subtle" aria-hidden="true" />Rules can miss facts written in unusual ways, and can occasionally pick up a sentence out of context. Missing facts show as “Not mentioned”; the sentence behind every fact is one click away.</li>
+          <li className="flex gap-3"><ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-subtle" aria-hidden="true" />Breach records and leak-site claims are matched to a story by the organisation’s name in the headline and the dates. A match is shown with how it was made, so you can check it is the same event.</li>
+          <li className="flex gap-3"><ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-subtle" aria-hidden="true" />Grouping the same event across outlets compares headlines, dates and CVE IDs. It is tuned to rather miss a match than merge different events.</li>
           <li className="flex gap-3"><ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-subtle" aria-hidden="true" />This is a news digest, not an advisory. Always follow your vendor’s guidance for patching.</li>
         </ul>
         <Link href="/" className="mt-10 inline-flex items-center rounded-full bg-fg px-5 py-2.5 text-sm font-semibold text-bg hover:opacity-85">
