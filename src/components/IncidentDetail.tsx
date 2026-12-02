@@ -10,13 +10,16 @@ import {
   ExternalLink,
   FileText,
   GraduationCap,
+  Database,
   Lightbulb,
   ListChecks,
+  Newspaper,
   Quote,
   ShieldCheck,
   Swords,
   Users,
 } from 'lucide-react';
+import { BreachRecords, CoverageList, LeakSiteFacts } from './IntelPanels';
 import { ExploitedChip, SeverityBadge, cn } from './SeverityBadge';
 import { ReadingActions, type ReadingState } from './ReadingActions';
 import { StoryQuiz } from './learn/StoryQuiz';
@@ -59,6 +62,22 @@ const DATA_LABELS: Record<string, string> = {
   source_code: 'source code',
   internal_documents: 'internal documents',
   other: 'other data',
+};
+
+const SSVC_EXPLOITATION: Record<NonNullable<VulnerabilityDto['ssvcExploitation']>, string> = {
+  active: 'Being exploited',
+  poc: 'Public exploit code exists',
+  none: 'No evidence of exploitation',
+};
+
+const SSVC_AUTOMATABLE: Record<NonNullable<VulnerabilityDto['ssvcAutomatable']>, string> = {
+  yes: 'Yes, attacks can be scripted at scale',
+  no: 'No, each target takes manual work',
+};
+
+const SSVC_IMPACT: Record<NonNullable<VulnerabilityDto['ssvcTechnicalImpact']>, string> = {
+  total: 'Total control of the system',
+  partial: 'Partial: limited access or data',
 };
 
 const quoted = (text: string): string => `“${text.trim().replace(/^["“”']+|["“”']+$/g, '')}”`;
@@ -157,13 +176,21 @@ function VulnerabilityCards({ vulns, level }: { vulns: VulnerabilityDto[]; level
                 {v.cveId}
               </a>
               {v.cvssScore != null ? (
-                <span className="tabular whitespace-nowrap rounded-full border border-line bg-bg px-2 py-0.5 font-mono text-xs">
+                <span className="tabular whitespace-nowrap rounded-full border border-line bg-bg px-2 py-0.5 font-mono text-xs" title={v.cvssSource ? `Score from ${v.cvssSource}` : undefined}>
                   CVSS <strong>{v.cvssScore.toFixed(1)}</strong>
                 </span>
               ) : (
-                <span className="text-xs italic text-subtle">{v.nvdStatus ? 'not scored yet' : 'lookup pending'}</span>
+                <span className="text-xs italic text-subtle">
+                  {v.recordState === 'REJECTED' ? 'CVE rejected' : v.nvdStatus || v.recordState ? 'not scored yet' : 'lookup pending'}
+                </span>
               )}
             </div>
+            {v.cvssScore != null && v.cvssFrom === 'cve_record' && (
+              <p className="mt-1 text-[11px] text-subtle">Score from {v.cvssSource ?? 'the CVE record'} via CVE.org; NVD hasn’t scored it yet.</p>
+            )}
+            {v.cvssScore != null && v.cvssFrom === 'nvd' && v.cvssSource && v.cvssSource !== 'NVD' && (
+              <p className="mt-1 text-[11px] text-subtle">Score supplied by the reporting organisation ({v.cvssSource}), as listed by NVD.</p>
+            )}
             {v.description && <p className="mt-2 line-clamp-3 text-sm text-muted">{v.description}</p>}
             {headline && (
               <p className="mt-2 text-sm">
@@ -173,7 +200,9 @@ function VulnerabilityCards({ vulns, level }: { vulns: VulnerabilityDto[]; level
             <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
               <div>
                 <dt className="text-subtle">Exploited in the wild</dt>
-                <dd className="mt-0.5 font-semibold">{v.kev ? `Yes · since ${v.kevDateAdded}` : 'Not in CISA KEV'}</dd>
+                <dd className="mt-0.5 font-semibold">
+                  {v.kev ? `Yes · KEV since ${v.kevDateAdded}` : v.ssvcExploitation === 'active' ? 'Yes · per CISA SSVC' : 'Not in CISA KEV'}
+                </dd>
               </div>
               <div>
                 <dt className="text-subtle">Chance of exploit (30 days)</dt>
@@ -181,6 +210,33 @@ function VulnerabilityCards({ vulns, level }: { vulns: VulnerabilityDto[]; level
               </div>
             </dl>
             {v.kevRansomwareUse?.toLowerCase() === 'known' && <p className="mt-2 text-xs font-semibold text-fg">⚠ Used in ransomware campaigns</p>}
+            {v.ssvcExploitation && (
+              <div className="mt-3 border-t border-line pt-3 text-xs">
+                <p className="flex items-center gap-1.5 font-semibold">
+                  <BadgeCheck className="h-3.5 w-3.5 text-sev-low" aria-hidden="true" /> CISA’s assessment (SSVC)
+                  {v.ssvcAssessedAt && <span className="font-normal text-subtle">· {v.ssvcAssessedAt}</span>}
+                </p>
+                <dl className="mt-1.5 space-y-1">
+                  <div className="flex gap-2">
+                    <dt className="w-24 shrink-0 text-subtle">Exploitation</dt>
+                    <dd className={cn(v.ssvcExploitation === 'active' && 'font-semibold text-fg')}>{SSVC_EXPLOITATION[v.ssvcExploitation]}</dd>
+                  </div>
+                  {v.ssvcAutomatable && (
+                    <div className="flex gap-2">
+                      <dt className="w-24 shrink-0 text-subtle">Automatable</dt>
+                      <dd>{SSVC_AUTOMATABLE[v.ssvcAutomatable]}</dd>
+                    </div>
+                  )}
+                  {v.ssvcTechnicalImpact && (
+                    <div className="flex gap-2">
+                      <dt className="w-24 shrink-0 text-subtle">Impact</dt>
+                      <dd>{SSVC_IMPACT[v.ssvcTechnicalImpact]}</dd>
+                    </div>
+                  )}
+                </dl>
+                <Link href="/learn/ssvc" className="mt-1.5 inline-block text-subtle hover:text-accent">What is SSVC? →</Link>
+              </div>
+            )}
             {weaknesses.length > 0 && (
               <div className="mt-3 space-y-1 border-t border-line pt-3 text-xs">
                 {weaknesses.slice(0, 2).map((w) => (
@@ -446,6 +502,11 @@ export function IncidentDetail({
               </span>
             )}
             {analysis && <span className="chip">{analysis.reading_minutes} min read</span>}
+            {incident.alsoReportedBy.length > 0 && (
+              <a href="#coverage" className="chip hover:border-line-strong">
+                Reported by {incident.alsoReportedBy.length + 1} outlets
+              </a>
+            )}
           </div>
           <h1 className="mt-5 max-w-4xl font-display text-4xl font-extrabold leading-[1.05] tracking-tight text-balance sm:text-5xl">{incident.title}</h1>
           <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3 text-sm text-muted">
@@ -488,12 +549,29 @@ export function IncidentDetail({
 
           {analysis && <KeyFacts analysis={analysis} url={incident.url} />}
 
+          {incident.coverage.length > 0 && (
+            <Section id="coverage" title="Also reported by" icon={<Newspaper className="h-5 w-5" />}>
+              <CoverageList items={incident.coverage} source={incident.source} />
+            </Section>
+          )}
+
           <LearnPanel incident={incident} analysis={analysis} level={level} quiz={quiz} isOwner={isOwner} />
 
           {incident.vulnerabilities.length > 0 && (
             <Section id="vulnerabilities" title={`Vulnerabilities mentioned (${incident.vulnerabilities.length})`} icon={<Bug className="h-5 w-5" />} aside={<SourceTag source="NVD" />}>
               <VulnerabilityCards vulns={incident.vulnerabilities} level={level} />
-              <p className="mt-3 text-xs text-subtle">Scores from NVD, exploitation status from the CISA KEV catalog, exploit chance from FIRST EPSS.</p>
+              <p className="mt-3 text-xs text-subtle">
+                Scores from NVD (or the official CVE.org record while NVD catches up), exploitation status from the CISA KEV catalog and CISA’s SSVC assessment, exploit chance from FIRST EPSS.
+              </p>
+            </Section>
+          )}
+
+          {(incident.breaches.length > 0 || incident.leakSite.claims.length > 0 || incident.leakSite.actorActivity) && (
+            <Section id="records" title="What official trackers show" icon={<Database className="h-5 w-5" />}>
+              <div className="space-y-6">
+                {incident.breaches.length > 0 && <BreachRecords breaches={incident.breaches} />}
+                {(incident.leakSite.claims.length > 0 || incident.leakSite.actorActivity) && <LeakSiteFacts context={incident.leakSite} />}
+              </div>
             </Section>
           )}
 

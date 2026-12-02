@@ -2,7 +2,8 @@ import Link from 'next/link';
 import { ShieldAlert } from 'lucide-react';
 import { IncidentRow } from '@/components/home/IncidentRow';
 import { findTerm } from '@/knowledge/glossary';
-import { getIncidents, prisma } from '@/lib/db';
+import { HibpRecent, LeakSitePanel } from '@/components/IntelPanels';
+import { getIncidents, getLeakSiteStats, getRecentHibpBreaches, prisma, type LeakSiteStats } from '@/lib/db';
 import { shortDate } from '@/lib/format';
 import { isOwner } from '@/lib/owner';
 import type { IncidentListItem } from '@/lib/types';
@@ -17,7 +18,7 @@ export default async function RecapPage() {
   const since = new Date(now.getTime() - 7 * DAY);
   const owner = isOwner();
 
-  const [byType, conceptRows, kev, feed] = await Promise.all([
+  const [byType, conceptRows, kev, feed, leakSites, hibp] = await Promise.all([
     prisma.incident.groupBy({ by: ['attackType'], where: { publishedAt: { gte: since }, attackType: { not: null } }, _count: { _all: true } }),
     prisma.incidentConcept.groupBy({ by: ['conceptSlug'], where: { incident: { publishedAt: { gte: since } } }, _count: { _all: true } }),
     prisma.vulnerability.findMany({
@@ -27,6 +28,8 @@ export default async function RecapPage() {
       select: { cveId: true, kevVendor: true, kevProduct: true, cvssScore: true },
     }),
     getIncidents({ range: '7d', limit: 200 }).catch(() => ({ incidents: [] as IncidentListItem[], total: 0 })),
+    getLeakSiteStats(7).catch((): LeakSiteStats | null => null),
+    getRecentHibpBreaches(7, 8).catch(() => []),
   ]);
 
   const total = feed.total;
@@ -125,6 +128,8 @@ export default async function RecapPage() {
               </ul>
             )}
           </section>
+          {leakSites && <LeakSitePanel stats={leakSites} days={7} />}
+          <HibpRecent breaches={hibp} days={7} />
           <section className="card p-5">
             <h2 className="font-display text-lg font-semibold">What happened, by type</h2>
             <ul className="mt-3 space-y-2.5">

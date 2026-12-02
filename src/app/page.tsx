@@ -4,7 +4,8 @@ import { AttackMix, ExploitedNow, SourceCoverage, VerifyPromo } from '@/componen
 import { ThreatHero } from '@/components/home/ThreatHero';
 import { TopStories } from '@/components/home/TopStories';
 import { getBriefingSafe } from '@/lib/briefing';
-import { getIncidents, parseSeverity } from '@/lib/db';
+import { LeakSitePanel } from '@/components/IntelPanels';
+import { getIncidents, getLeakSiteStats, parseSeverity, type LeakSiteStats } from '@/lib/db';
 import type { IncidentListItem } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +29,7 @@ function readFilters(searchParams: SearchParams): FeedFilters {
 
 export default async function HomePage({ searchParams }: { searchParams: SearchParams }) {
   const filters = readFilters(searchParams);
-  const [{ briefing, ok }, feed] = await Promise.all([
+  const [{ briefing, ok }, feed, leakSites] = await Promise.all([
     getBriefingSafe(),
     getIncidents({
       page: 1,
@@ -42,6 +43,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
       console.error('❌ Feed query failed:', error instanceof Error ? error.message : error);
       return { incidents: [] as IncidentListItem[], total: 0 };
     }),
+    getLeakSiteStats(7).catch((): LeakSiteStats | null => null),
   ]);
 
   return (
@@ -60,6 +62,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
         <Feed initial={feed.incidents} initialTotal={feed.total} initialFilters={filters} />
         <aside className="space-y-5 lg:pt-[4.75rem]" aria-label="Threat context">
           <ExploitedNow items={briefing.exploited} />
+          {leakSites && <LeakSitePanel stats={leakSites} days={7} />}
           <AttackMix mix={briefing.attackMix} />
           <SourceCoverage sources={briefing.sources} />
           <VerifyPromo />

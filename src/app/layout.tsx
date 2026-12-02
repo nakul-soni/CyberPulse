@@ -103,6 +103,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                 <li><a className="link-underline" href="https://nvd.nist.gov/" target="_blank" rel="noopener noreferrer">NVD (CVSS scores)</a></li>
                 <li><a className="link-underline" href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV catalog</a></li>
                 <li><a className="link-underline" href="https://www.first.org/epss/" target="_blank" rel="noopener noreferrer">FIRST EPSS</a></li>
+                <li><a className="link-underline" href="https://www.cve.org/" target="_blank" rel="noopener noreferrer">CVE.org records &amp; CISA SSVC</a></li>
+                <li><a className="link-underline" href="https://haveibeenpwned.com/" target="_blank" rel="noopener noreferrer">Have I Been Pwned</a> <span className="text-subtle">(CC BY 4.0)</span></li>
+                <li><a className="link-underline" href="https://www.ransomware.live/" target="_blank" rel="noopener noreferrer">ransomware.live</a> <span className="text-subtle">(leak-site claims)</span></li>
                 {(['news', 'research', 'advisory'] as SourceKind[]).map((kind) => (
                   <li key={kind} className="pt-1 text-xs leading-relaxed text-subtle">
                     <span className="font-semibold text-muted">{SOURCE_KIND_LABEL[kind]}: </span>

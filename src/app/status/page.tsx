@@ -31,7 +31,7 @@ function Check({ ok, label, detail }: { ok: boolean; label: string; detail: stri
 
 export default async function StatusPage() {
   const since7 = new Date(Date.now() - 7 * 24 * HOUR);
-  const [runs, lastOk, total, analyzed, waitingText, unanalyzed, cves, cvesScored, kevChecked, epssChecked, sources] = await Promise.all([
+  const [runs, lastOk, total, analyzed, waitingText, unanalyzed, cves, cvesScored, kevChecked, epssChecked, sources, recordsChecked, ssvcCount, syncs] = await Promise.all([
     prisma.ingestionLog.findMany({ orderBy: { startedAt: 'desc' }, take: 8 }),
     prisma.ingestionLog.findFirst({ where: { status: 'completed' }, orderBy: { completedAt: 'desc' }, select: { completedAt: true } }),
     prisma.incident.count(),
@@ -48,7 +48,17 @@ export default async function StatusPage() {
              max(published_at) AS latest,
              count(*) FILTER (WHERE published_at >= ${since7} AND text_status = 'full') AS full
       FROM incidents GROUP BY source`,
+    prisma.vulnerability.count({ where: { recordFetchedAt: { not: null } } }),
+    prisma.vulnerability.count({ where: { ssvcExploitation: { not: null } } }),
+    prisma.syncState.findMany(),
   ]);
+  const sync = new Map(syncs.map((s) => [s.key, s]));
+  const hibp = sync.get('hibp-breaches');
+  const leak = sync.get('ransomware-live');
+  const syncOk = (state: typeof hibp, maxHours: number): boolean =>
+    Boolean(state && state.status === 'ok' && Date.now() - state.syncedAt.getTime() < maxHours * HOUR);
+  const syncDetail = (state: typeof hibp): string =>
+    state ? `${state.status === 'ok' ? 'Last synced' : 'Last attempt failed'} ${timeAgo(state.syncedAt.toISOString())}: ${state.detail ?? ''}` : 'Not synced yet.';
 
   const lastRunAge = lastOk?.completedAt ? Date.now() - lastOk.completedAt.getTime() : Infinity;
   const kevAge = kevChecked._max.kevCheckedAt ? Date.now() - kevChecked._max.kevCheckedAt.getTime() : Infinity;
@@ -82,6 +92,13 @@ export default async function StatusPage() {
           label="NVD scores & EPSS"
           detail={`${cvesScored} of ${cves} CVEs have a CVSS score. EPSS ${epssChecked._max.epssFetchedAt ? `updated ${timeAgo(epssChecked._max.epssFetchedAt.toISOString())}` : 'not fetched yet'}.`}
         />
+        <Check
+          ok={cves === 0 || recordsChecked / cves > 0.8}
+          label="CVE.org records & CISA SSVC"
+          detail={`${recordsChecked} of ${cves} CVEs checked against the official CVE record; ${ssvcCount} have a CISA SSVC assessment.`}
+        />
+        <Check ok={syncOk(hibp, 48)} label="Have I Been Pwned breaches" detail={syncDetail(hibp)} />
+        <Check ok={syncOk(leak, 24)} label="Ransomware leak sites (ransomware.live)" detail={syncDetail(leak)} />
       </ul>
 
       <section className="mt-10">

@@ -3,9 +3,11 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, Lightbulb, ShieldCheck, Swords } from 'lucide-react';
 import { IncidentRow } from '@/components/home/IncidentRow';
+import { LeakSitePanel } from '@/components/IntelPanels';
 import { ATTACK_EXPLAINERS } from '@/knowledge/attack-types';
 import { findTerm } from '@/knowledge/glossary';
-import { getIncidents } from '@/lib/db';
+import { findActorBySlug } from '@/knowledge/threat-actors';
+import { getIncidents, getLeakSiteStats, type LeakSiteStats } from '@/lib/db';
 import { INCIDENT_TYPE_LABELS, type IncidentListItem, type IncidentType } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -24,7 +26,14 @@ export default async function TopicPage({ params }: { params: { type: string } }
   if (!type) notFound();
   const explainer = ATTACK_EXPLAINERS[type];
   const concepts = explainer.concepts.map((slug) => findTerm(slug)).filter((t): t is NonNullable<typeof t> => Boolean(t));
-  const { incidents } = await getIncidents({ attackType: INCIDENT_TYPE_LABELS[type], range: '30d', limit: 40 }).catch(() => ({ incidents: [] as IncidentListItem[], total: 0 }));
+  const [{ incidents }, leakSites] = await Promise.all([
+    getIncidents({ attackType: INCIDENT_TYPE_LABELS[type], range: '30d', limit: 40 }).catch(() => ({ incidents: [] as IncidentListItem[], total: 0 })),
+    type === 'ransomware' ? getLeakSiteStats(30, 40).catch((): LeakSiteStats | null => null) : Promise.resolve(null),
+  ]);
+  const knownGangs = (leakSites?.topGroups ?? [])
+    .map((g) => ({ ...g, actor: g.actorSlug ? findActorBySlug(g.actorSlug) : undefined }))
+    .filter((g): g is typeof g & { actor: NonNullable<typeof g.actor> } => Boolean(g.actor))
+    .slice(0, 10);
   const ranked = [...incidents].sort((a, b) => (b.riskScore ?? -1) - (a.riskScore ?? -1) || b.publishedAt.localeCompare(a.publishedAt)).slice(0, 10);
 
   return (
@@ -72,6 +81,24 @@ export default async function TopicPage({ params }: { params: { type: string } }
             </div>
           </section>
 
+          {knownGangs.length > 0 && (
+            <section id="gangs">
+              <h2 className="font-display text-2xl font-bold tracking-tight">Gangs active this month</h2>
+              <p className="mt-1 text-sm text-muted">Known groups among the busiest on leak sites in the last 30 days, with what they’re known for.</p>
+              <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+                {knownGangs.map((g) => (
+                  <li key={g.actor.slug} id={`group-${g.actor.slug}`} className="card scroll-mt-24 p-4">
+                    <p className="flex items-baseline justify-between gap-2">
+                      <span className="font-semibold">{g.actor.name}</span>
+                      <span className="tabular font-mono text-xs text-subtle">{g.count} claims</span>
+                    </p>
+                    <p className="mt-1 text-sm text-muted">{g.actor.summary}</p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section>
             <h2 className="font-display text-2xl font-bold tracking-tight">Real incidents this month</h2>
             <p className="mt-1 text-sm text-muted">The highest-rated {explainer.title.toLowerCase()} stories of the last 30 days. Read one and see the steps above in action.</p>
@@ -85,8 +112,13 @@ export default async function TopicPage({ params }: { params: { type: string } }
           </section>
         </div>
 
-        <aside>
-          <section className="card p-5 lg:sticky lg:top-24">
+        <aside className="space-y-5">
+          {leakSites && (
+            <div id="leak-sites" className="scroll-mt-24">
+              <LeakSitePanel stats={leakSites} days={30} detailed />
+            </div>
+          )}
+          <section className="card p-5">
             <h2 className="font-display text-lg font-semibold">Key concepts</h2>
             <ul className="mt-3 space-y-3">
               {concepts.map((t) => (

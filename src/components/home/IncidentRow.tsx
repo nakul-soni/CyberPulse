@@ -42,6 +42,11 @@ export function IncidentRow({ incident }: { incident: IncidentListItem }) {
           )}
           <p className="mt-2 flex items-center gap-2 text-xs text-subtle">
             <span className="font-medium text-muted">{incident.source}</span>
+            {incident.alsoReportedBy.length > 0 && (
+              <span title={`Also reported by ${incident.alsoReportedBy.join(', ')}`}>
+                + {incident.alsoReportedBy.length} more {incident.alsoReportedBy.length === 1 ? 'outlet' : 'outlets'}
+              </span>
+            )}
             <span aria-hidden="true">·</span>
             <time dateTime={incident.publishedAt} suppressHydrationWarning>{timeAgo(incident.publishedAt)}</time>
           </p>
